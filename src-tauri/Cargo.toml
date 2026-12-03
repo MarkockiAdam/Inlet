@@ -1,6 +1,6 @@
 [package]
 name = "inlet"
-version = "0.0.1"
+version = "0.0.2"
 edition = "2021"
 description = "A calm, private email app for Mac. Talks straight to your mail provider, no server in between."
 license = "MIT"
