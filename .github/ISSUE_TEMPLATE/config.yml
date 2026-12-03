@@ -3,3 +3,6 @@ contact_links:
   - name: Report a security problem
     url: https://github.com/MarkockiAdam/Inlet/security/advisories/new
     about: Please report security issues privately.
+  - name: Questions and help
+    url: https://github.com/MarkockiAdam/Inlet/blob/main/SUPPORT.md
+    about: Start with the user guide's troubleshooting and FAQ.

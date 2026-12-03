@@ -49,18 +49,11 @@ Most email apps either send your mail through their own servers or bury you in f
 
 ## Install
 
-Inlet is early software. There's no signed download yet, so you build it yourself (about 5 minutes).
+1. Download **[the latest release](https://github.com/MarkockiAdam/Inlet/releases/latest)** (`Inlet-…-mac-arm64.zip`) and double-click it.
+2. Drag **Inlet.app** to Applications.
+3. Open it. Inlet isn't signed by Apple yet, so the first time go to **System Settings → Privacy & Security → Open Anyway**.
 
-**You need:** macOS, [Rust](https://rustup.rs) and the Tauri CLI.
-
-```bash
-cargo install tauri-cli --version "^2"
-git clone https://github.com/MarkockiAdam/Inlet.git
-cd Inlet/src-tauri
-cargo tauri build --bundles app
-```
-
-The app is at `src-tauri/target/release/bundle/macos/Inlet.app`. The first time, **right-click → Open**, because the app isn't signed by Apple yet.
+The download is for Apple Silicon Macs (M1 or newer). On an Intel Mac, or if you'd rather build it yourself, see **[Building from source](docs/building.md)**.
 
 ### Adding an account
 
@@ -71,7 +64,18 @@ The app is at `src-tauri/target/release/bundle/macos/Inlet.app`. The first time,
 | **Other IMAP** | Your server name and password |
 | **Outlook** | Sign in with Microsoft. One-time setup: a free app ID from Microsoft (steps are shown in the app). *Not yet tested with a real account.* |
 
-Inlet checks the password works before saving it. Passwords go to the macOS **Keychain**, never into a file.
+Inlet checks the password works before saving it. Passwords go to the macOS **Keychain**, never into a file. Step-by-step help, including Outlook setup, is in the [user guide](docs/user-guide.md#add-your-accounts).
+
+## Documentation
+
+| | |
+|---|---|
+| [User guide](docs/user-guide.md) | Every feature, AI replies setup, troubleshooting and FAQ |
+| [Privacy](PRIVACY.md) | What Inlet stores and who it talks to |
+| [How it works](docs/architecture.md) | Code tour: threads, sync, rendering, database |
+| [Building and releasing](docs/building.md) | Build from source, develop, make a release |
+| [Changelog](CHANGELOG.md) | What changed in each version |
+| [Getting help](SUPPORT.md) | Where to ask |
 
 ## Keyboard
 
@@ -134,7 +138,7 @@ Ideas and bug reports are welcome in [Issues](https://github.com/MarkockiAdam/In
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). The short version: keep it simple. *Simplicity is the highest form of sophistication.*
+See [CONTRIBUTING.md](CONTRIBUTING.md) and the [code of conduct](CODE_OF_CONDUCT.md). The short version: keep it simple. *Simplicity is the highest form of sophistication.*
 
 ## Security
 
