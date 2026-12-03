@@ -90,6 +90,22 @@ pub fn connect(host: &str, port: u16, user: &str, auth: &Auth) -> Result<Session
     }
 }
 
+/// Instant mail: wait on the inbox with IMAP IDLE until the server says something changed.
+/// Ok(true) = changed, Ok(false) = timed out. A fresh connection each round, so a dead network never hangs it.
+/// Servers without IDLE just wait out the timeout; the regular check still finds their mail.
+pub fn wait_for_mail(a: &Account, auth: &Auth, timeout: Duration) -> Result<bool, String> {
+    let mut s = connect(&a.host, a.port, &a.email, auth)?;
+    s.select("INBOX").map_err(friendly)?;
+    if !s.capabilities().map(|c| c.has_str("IDLE")).unwrap_or(false) {
+        s.logout().ok();
+        std::thread::sleep(timeout);
+        return Ok(false);
+    }
+    let outcome = s.idle().map_err(friendly)?.wait_with_timeout(timeout).map_err(friendly)?;
+    s.logout().ok();
+    Ok(outcome == imap::extensions::idle::WaitOutcome::MailboxChanged)
+}
+
 /// Find a folder by its special-use flag (\Sent, \Archive, \All), falling back to common names.
 fn find_folder(s: &mut Session, flag: &str, names: &[&str]) -> Option<String> {
     let list = s.list(None, Some("*")).ok()?;

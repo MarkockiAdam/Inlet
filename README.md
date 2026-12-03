@@ -31,11 +31,14 @@ Most email apps either send your mail through their own servers or bury you in f
 | | |
 |---|---|
 | **Unified inbox** | iCloud, Gmail and any IMAP account in one list, split into *Needs you* and *Other* |
+| **Instant mail** | New mail shows up the moment it arrives (IMAP IDLE push), no waiting for the next check |
 | **Conversations** | Replies grouped together; quoted history folded behind `•••` |
 | **Folders & filters** | Your real Gmail/iCloud folders, kept in sync. Filters that sort or move mail on the server |
 | **Snooze** | Hide an email until later today, tomorrow, the weekend or next week |
 | **Remind me if nobody replies** | Sent mail comes back to *Needs you* if there's no answer |
 | **Undo send** | 5 seconds to take it back |
+| **Send later** | In an hour, this evening, tomorrow morning, Monday, or a time you pick. It goes out on its own while Inlet runs |
+| **AI reply drafts** | Bring your own model (Ollama, LM Studio, any OpenAI-style server). Inlet adds the guidance: your language and tone, short, no made-up facts. Press `D` |
 | **One-click unsubscribe** | Uses the standard [RFC 8058](https://www.rfc-editor.org/rfc/rfc8058) header when the sender supports it |
 | **Tracker blocking** | Spy pixels removed; tracking parameters stripped from links |
 | **Contacts** | Save a sender, then type their name in To or Cc and Inlet fills in the address |
@@ -80,11 +83,12 @@ Inlet checks the password works before saving it. Passwords go to the macOS **Ke
 | `H` | Snooze |
 | `M` | Move to a folder |
 | `R` / `A` / `F` | Reply / reply all / forward |
+| `D` | Draft a reply with your AI model |
 | `C` | Write a new email · `⌘↵` send |
 | `Tab` | *Needs you* ↔ *Other* |
 | `/` | Search everything |
 | `⌘1`…`⌘9` / `⌘0` | One account / all accounts |
-| `⌘R` | Check for mail (it also checks every 2 minutes) |
+| `⌘R` | Check for mail (new mail also arrives on its own) |
 | `⌘,` | Settings |
 
 ## How it works
@@ -103,6 +107,7 @@ docs/          Design notes and plans
 - **Storage:** mail is cached in SQLite on your Mac (`~/Library/Application Support/app.newmail.desktop/`). Passwords live in the Keychain.
 - **Email display:** HTML is cleaned with [ammonia](https://github.com/rust-ammonia/ammonia) and shown in a sandboxed frame. Scripts never run, and remote content is blocked by a strict Content Security Policy.
 - **Sorting:** *Needs you* vs *Other* uses mail headers (`List-Unsubscribe`, `Precedence`, no-reply senders) and whether you've ever written to the sender. There's no AI and nothing leaves your Mac.
+- **AI replies:** off until you add your own model in Settings. Inlet ships no model and calls no AI service. The email you're answering goes only to the server you set, which is usually on your own Mac.
 
 ## Development
 
@@ -121,8 +126,6 @@ cd ui && python3 -m http.server 8765
 
 ## Roadmap
 
-- [ ] Instant new mail (IMAP IDLE) instead of checking every 2 minutes
-- [ ] Send later
 - [ ] Rich text when writing
 - [ ] Signed and notarized download
 - [ ] Windows and Linux

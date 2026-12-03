@@ -98,8 +98,12 @@ CREATE TABLE IF NOT EXISTS drafts (
   body TEXT NOT NULL,
   reply_to_id INTEGER,
   updated INTEGER NOT NULL,
-  files TEXT NOT NULL DEFAULT '[]' -- attachments with their data: [{name, mime, data (base64)}]
+  files TEXT NOT NULL DEFAULT '[]', -- attachments with their data: [{name, mime, data (base64)}]
+  send_at INTEGER,  -- Send later: when to send it (NULL = just a draft)
+  remind_at INTEGER -- with Send later: "remind me if nobody replies" by then
 );
+-- Small preferences, like the AI reply server.
+CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 "#;
 
 pub fn open(path: &str) -> rusqlite::Result<Connection> {
@@ -121,6 +125,8 @@ pub fn open(path: &str) -> rusqlite::Result<Connection> {
     db.execute("ALTER TABLE messages ADD COLUMN thread TEXT", []).ok();
     db.execute("ALTER TABLE contacts ADD COLUMN name TEXT", []).ok();
     db.execute("ALTER TABLE contacts ADD COLUMN saved INTEGER NOT NULL DEFAULT 0", []).ok();
+    db.execute("ALTER TABLE drafts ADD COLUMN send_at INTEGER", []).ok();
+    db.execute("ALTER TABLE drafts ADD COLUMN remind_at INTEGER", []).ok();
     db.execute_batch(SCHEMA)?;
     // Mail cached before conversations: its thread comes from the References it already has.
     db.execute(
@@ -737,6 +743,8 @@ pub struct Draft {
     pub reply_to_id: Option<i64>,
     pub updated: i64,
     pub has_files: bool,
+    pub send_at: Option<i64>,
+    pub remind_at: Option<i64>,
 }
 
 /// `files` is None when the attachments didn't change, so typing never rewrites big files.
@@ -762,16 +770,41 @@ pub fn draft_files(db: &Connection, id: i64) -> rusqlite::Result<String> {
 
 pub fn drafts(db: &Connection, account_id: Option<i64>) -> rusqlite::Result<Vec<Draft>> {
     let mut st = db.prepare(
-        "SELECT id, account_id, to_addr, cc_addr, subject, body, reply_to_id, updated, files != '[]' FROM drafts
-         WHERE ?1 IS NULL OR account_id = ?1 ORDER BY updated DESC",
+        "SELECT id, account_id, to_addr, cc_addr, subject, body, reply_to_id, updated, files != '[]', send_at, remind_at FROM drafts
+         WHERE ?1 IS NULL OR account_id = ?1 ORDER BY send_at IS NULL, send_at, updated DESC",
     )?;
-    let rows = st.query_map([account_id], |r| {
-        Ok(Draft {
-            id: r.get(0)?, account_id: r.get(1)?, to_addr: r.get(2)?, cc_addr: r.get(3)?, subject: r.get(4)?, body: r.get(5)?,
-            reply_to_id: r.get(6)?, updated: r.get(7)?, has_files: r.get(8)?,
-        })
-    })?;
+    let rows = st.query_map([account_id], draft_row)?;
     rows.collect()
+}
+
+fn draft_row(r: &rusqlite::Row) -> rusqlite::Result<Draft> {
+    Ok(Draft {
+        id: r.get(0)?, account_id: r.get(1)?, to_addr: r.get(2)?, cc_addr: r.get(3)?, subject: r.get(4)?, body: r.get(5)?,
+        reply_to_id: r.get(6)?, updated: r.get(7)?, has_files: r.get(8)?, send_at: r.get(9)?, remind_at: r.get(10)?,
+    })
+}
+
+/// Send later: set (or clear, with None) when a draft goes out.
+pub fn schedule_draft(db: &Connection, id: i64, send_at: Option<i64>, remind_at: Option<i64>) -> rusqlite::Result<()> {
+    db.execute("UPDATE drafts SET send_at = ?2, remind_at = ?3 WHERE id = ?1", params![id, send_at, remind_at]).map(|_| ())
+}
+
+/// Scheduled drafts whose time has come, with their files.
+pub fn due_drafts(db: &Connection, now: i64) -> rusqlite::Result<Vec<(Draft, String)>> {
+    let mut st = db.prepare(
+        "SELECT id, account_id, to_addr, cc_addr, subject, body, reply_to_id, updated, files != '[]', send_at, remind_at, files
+         FROM drafts WHERE send_at <= ?1 ORDER BY send_at",
+    )?;
+    let rows = st.query_map([now], |r| Ok((draft_row(r)?, r.get(11)?)))?;
+    rows.collect()
+}
+
+pub fn setting(db: &Connection, key: &str) -> String {
+    db.query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| r.get(0)).unwrap_or_default()
+}
+
+pub fn set_setting(db: &Connection, key: &str, value: &str) -> rusqlite::Result<()> {
+    db.execute("INSERT INTO settings(key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = ?2", [key, value]).map(|_| ())
 }
 
 pub fn delete_draft(db: &Connection, id: i64) -> rusqlite::Result<()> {
@@ -841,15 +874,26 @@ mod tests {
         assert_eq!(counts(&db).unwrap(), Counts { needs: 0, other: 0, sent: 1, drafts: 0, snoozed: 0 });
 
         // Drafts: save, update in place, list, delete.
-        let mut d = Draft { id: 0, account_id: a, to_addr: "x@y.com".into(), cc_addr: "".into(), subject: "Hi".into(), body: "one".into(), reply_to_id: None, updated: 1, has_files: false };
+        let mut d = Draft { id: 0, account_id: a, to_addr: "x@y.com".into(), cc_addr: "".into(), subject: "Hi".into(), body: "one".into(), reply_to_id: None, updated: 1, has_files: false, send_at: None, remind_at: None };
         d.id = save_draft(&db, &d, Some(r#"[{"name":"a.pdf"}]"#)).unwrap();
         d.body = "two".into();
         assert_eq!(save_draft(&db, &d, None).unwrap(), d.id);
         let all = drafts(&db, None).unwrap();
         assert_eq!((all.len(), all[0].body.as_str(), all[0].has_files), (1, "two", true), "typing keeps the attachments");
         assert!(draft_files(&db, d.id).unwrap().contains("a.pdf"));
+        // Send later: only drafts whose time has come are due.
+        schedule_draft(&db, d.id, Some(100), Some(500)).unwrap();
+        assert!(due_drafts(&db, 99).unwrap().is_empty());
+        let due = due_drafts(&db, 100).unwrap();
+        assert_eq!((due[0].0.send_at, due[0].0.remind_at), (Some(100), Some(500)));
+        assert!(due[0].1.contains("a.pdf"));
+        schedule_draft(&db, d.id, None, None).unwrap();
+        assert!(due_drafts(&db, 1000).unwrap().is_empty());
         delete_draft(&db, d.id).unwrap();
         assert!(drafts(&db, Some(a)).unwrap().is_empty());
+        set_setting(&db, "ai_model", "llama3").unwrap();
+        set_setting(&db, "ai_model", "qwen3").unwrap();
+        assert_eq!((setting(&db, "ai_model"), setting(&db, "nope")), ("qwen3".into(), String::new()));
     }
 
     #[test]

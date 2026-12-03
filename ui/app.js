@@ -160,7 +160,7 @@ function render() {
     const who = outgoing ? (firstTo ? `To: ${firstTo}` : 'No recipient yet') : m.from_name;
     const whoAddr = outgoing ? firstTo : m.from_addr;
     const nudge = m.kind === 'sent' && m.snooze_until !== 0 && !state.q && state.box !== 'sent';
-    const tag = m.draft ? '<span class="draft-tag">Draft</span>'
+    const tag = m.draft ? (m.send_at ? `<span class="nudge-tag wait">Sends ${wakeLabel(m.send_at)}</span>` : '<span class="draft-tag">Draft</span>')
       : nudge ? (m.snooze_until < 0 ? '<span class="nudge-tag">No reply yet</span>' : '<span class="nudge-tag wait">Waiting for a reply</span>')
       : state.q && m.kind === 'sent' ? '<span class="other-tag">· Sent</span>'
       : state.q && m.box === 'other' ? '<span class="other-tag">· Other</span>' : '';
@@ -202,6 +202,7 @@ async function openMessage(row) {
           ${tool('replyBtn', 'Reply', 'R', ICON.reply)}
           ${m.reply_all_cc ? tool('replyAllBtn', 'Reply all', 'A', ICON.replyAll) : ''}
           ${tool('fwdBtn', 'Forward', 'F', ICON.forward)}
+          ${inboxMail && aiReady() ? tool('aiBtn', 'Draft reply', 'D', ICON.spark) : ''}
           ${inboxMail ? `<i class="sep"></i>${tool('moveBtn', 'Move', 'M', ICON.move)}
           ${row.kind === 'inbox' ? tool('snoozeBtn', 'Snooze', 'H', ICON.snooze) : ''}` : ''}
         </div>
@@ -229,6 +230,7 @@ async function openMessage(row) {
     $('replyBtn').onclick = () => reply(false);
     $('replyAllBtn') && ($('replyAllBtn').onclick = () => reply(false, true));
     $('fwdBtn').onclick = () => forward(false);
+    $('aiBtn') && ($('aiBtn').onclick = () => openAiMenu(false));
     $('read').querySelectorAll('[data-file]').forEach((b) => (b.onclick = () => saveFile(row, +b.dataset.file, m.files[+b.dataset.file].name)));
     state.opened = m;
     if (inboxMail) {
@@ -453,7 +455,7 @@ $('menu').addEventListener('keydown', (e) => {
   e.preventDefault();
   e.stopPropagation();
 });
-document.addEventListener('mousedown', (e) => { if (menu && !e.target.closest('#menu, #snoozeBtn, #moveBtn')) closeMenu(); });
+document.addEventListener('mousedown', (e) => { if (menu && !e.target.closest('#menu, #snoozeBtn, #moveBtn, #aiBtn')) closeMenu(); });
 
 const currentRow = () => { const r = state.open || state.rows[state.sel]; return r && !r.draft && r.kind !== 'sent' ? r : null; };
 
@@ -610,6 +612,8 @@ const composeFields = () => ({
   account: +$('cFrom').value, to: $('cTo').value, cc: $('cCc').value, subject: $('cSubject').value, body: $('cBody').value,
 });
 
+const note = (text) => { $('cErr').textContent = $('cErr').title = text; $('cErr').classList.toggle('note', !!text); };
+
 function openCompose({ account, to = '', cc = '', subject = '', body = '', replyToId = null, draftId = null }, fromKeyboard = false) {
   if (!state.accounts.length) return openSettings(true);
   compose = { replyToId, draftId, files: [], filesDirty: false };
@@ -621,9 +625,10 @@ function openCompose({ account, to = '', cc = '', subject = '', body = '', reply
   $('cCc').value = cc;
   $('cSubject').value = subject;
   $('cBody').value = body;
-  $('cErr').textContent = '';
+  note('');
   $('cDelete').hidden = !draftId;
   setRemind('');
+  setWhen('');
   hideSuggest();
   loadPeople();
   compose.initial = JSON.stringify(composeFields());
@@ -655,6 +660,7 @@ const ICON = {
   check: I('<path d="m3.5 8.5 3 3 6-7"/>'),
   personAdd: I('<circle cx="6.5" cy="5.5" r="2.5"/><path d="M2 13.5c.6-2.4 2.3-3.7 4.5-3.7s3.9 1.3 4.5 3.7M12.5 5v4M10.5 7h4"/>'),
   shield: I('<path d="M8 1.8 3 3.6v4.1c0 3.1 2.1 5.4 5 6.5 2.9-1.1 5-3.4 5-6.5V3.6z"/><path d="m5.9 8 1.5 1.5L10.3 6.6"/>'),
+  spark: I('<path d="M7 2.5 8.2 6 11.5 7.2 8.2 8.4 7 12 5.8 8.4 2.5 7.2 5.8 6z"/><path d="M12.3 10.5v3M10.8 12h3"/>'),
   archive: I('<rect x="2" y="3" width="12" height="3.2" rx="0.8"/><path d="M3 6.2V12a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V6.2M6.5 9h3"/>'),
 };
 const tool = (id, label, key, icon) => `<button class="tool" id="${id}" title="${label} · ${key}">${icon}<span class="lbl">${label}</span></button>`;
@@ -765,11 +771,15 @@ async function saveDraft() {
 
 async function closeCompose() {
   if (!compose) return;
-  const hadChanges = changed() || compose.saved;
-  if (hadChanges || compose.draftId) await saveDraft();
+  const c = compose, hadChanges = changed() || c.saved;
+  if (hadChanges || c.draftId) await saveDraft();
+  // A scheduled draft opened for a look stays scheduled (for the time the picker shows now).
+  const sendAt = c.scheduled && c.draftId && sendLaterTime($('cWhen').value);
+  if (sendAt > Date.now() / 1000) await invoke('schedule_draft', { id: c.draftId, sendAt, remindAt: remindTime($('cRemind').value, sendAt) });
   $('composeScrim').hidden = true;
   compose = null;
-  if (hadChanges) toast('Saved to Drafts');
+  if (sendAt > Date.now() / 1000) toast(`Still scheduled · ${wakeLabel(sendAt)}`);
+  else if (hadChanges || c.scheduled) toast('Saved to Drafts');
   load();
 }
 
@@ -791,6 +801,14 @@ $('cDelete').onclick = deleteDraft;
 
 async function openDraft(d) {
   openCompose({ account: d.account_id, to: d.to_addr, cc: d.cc_addr, subject: d.subject, body: d.body, replyToId: d.reply_to_id, draftId: d.id });
+  if (d.send_at) {
+    // Off the schedule while you look at it, so it can't go out mid-edit. Closing puts it back.
+    compose.scheduled = true;
+    invoke('schedule_draft', { id: d.id, sendAt: null, remindAt: null });
+    setWhen('pick', d.send_at);
+    const days = d.remind_at ? Math.round((d.remind_at - d.send_at) / 86400) : 0;
+    setRemind(['1', '3', '7'].includes(String(days)) ? String(days) : '');
+  }
   if (!d.has_files) return;
   const c = compose;
   const files = await invoke('draft_files', { id: d.id });
@@ -803,13 +821,16 @@ async function openDraft(d) {
 $('composeForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   if (!compose) return;
-  $('cErr').textContent = '';
+  note('');
   if (!/\S/.test($('cTo').value)) { $('cErr').textContent = 'Add at least one person in To.'; return; }
+  const sendAt = sendLaterTime($('cWhen').value);
+  if ($('cWhen').value && !(sendAt > Date.now() / 1000 + 30)) { $('cErr').textContent = 'Pick a time in the future.'; return; }
   compose.filesDirty ||= !compose.draftId && compose.files.length > 0;
   compose.saved = true;
   if (changed() || !compose.draftId) { compose.initial = ''; await saveDraft(); }
   const c = compose, fields = composeFields();
   c.remind = $('cRemind').value;
+  if (sendAt) return schedule(c, sendAt);
   $('composeScrim').hidden = true;
   compose = null;
   const timer = setTimeout(() => sendNow(c, fields), 5000);
@@ -817,6 +838,18 @@ $('composeForm').addEventListener('submit', async (e) => {
   toast('Sending…', true);
   load();
 });
+
+// Send later: the draft goes out on its own at that time (Inlet checks every 20 seconds while it runs).
+async function schedule(c, sendAt) {
+  try {
+    await invoke('schedule_draft', { id: c.draftId, sendAt, remindAt: remindTime(c.remind, sendAt) });
+  } catch (e) { return ($('cErr').textContent = `Couldn't schedule: ${e}`); }
+  $('composeScrim').hidden = true;
+  compose = null;
+  undoAction = async () => { await invoke('schedule_draft', { id: c.draftId, sendAt: null, remindAt: null }); toast('Not scheduled. It\'s in Drafts'); load(); };
+  toast(`Scheduled · ${wakeLabel(sendAt)}`, true);
+  load();
+}
 
 async function sendNow(c, fields) {
   if (undoAction) hideToast();
@@ -840,9 +873,10 @@ function reopenCompose(c, f) {
   $('cFrom').value = f.account;
   $('cFrom').disabled = !!c.replyToId;
   $('cTo').value = f.to; $('cCc').value = f.cc; $('cSubject').value = f.subject; $('cBody').value = f.body;
-  $('cErr').textContent = '';
+  note('');
   $('cDelete').hidden = !c.draftId;
   setRemind(c.remind || '');
+  setWhen('');
   c.initial = JSON.stringify(composeFields());
   renderFiles();
   $('composeForm').classList.add('instant');
@@ -905,19 +939,93 @@ $('suggest').addEventListener('mousedown', (e) => { // mousedown keeps the focus
 // "Remind me if nobody replies": a plain select, days from now, at 9:00.
 function setRemind(v) { $('cRemind').value = v; $('cRemind').classList.toggle('on', !!v); }
 $('cRemind').onchange = () => setRemind($('cRemind').value);
-function remindTime(days) {
+function remindTime(days, from = Date.now() / 1000) {
   if (!days) return null;
-  const d = new Date();
+  const d = new Date(from * 1000);
   d.setDate(d.getDate() + +days);
   d.setHours(9, 0, 0, 0);
   return Math.floor(d / 1000);
 }
+
+// "Send later": a plain select. The button says Schedule when a time is picked.
+const at = (d, h) => { d.setHours(h, 0, 0, 0); return Math.floor(d / 1000); };
+function sendLaterTime(v) {
+  const d = new Date();
+  if (v === 'hour') return Math.floor(Date.now() / 1000 / 300) * 300 + 3600; // a round 5 minutes
+  if (v === 'evening') return at(d, 18);
+  if (v === 'morning') { d.setDate(d.getDate() + 1); return at(d, 8); }
+  if (v === 'monday') { d.setDate(d.getDate() + ((8 - d.getDay()) % 7 || 7)); return at(d, 8); }
+  if (v === 'pick') return $('cAt').value ? Math.floor(new Date($('cAt').value) / 1000) : null;
+  return null;
+}
+const localInput = (ts) => new Date(ts * 1000 - new Date(ts * 1000).getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+function setWhen(v, pickAt) {
+  const sel = $('cWhen');
+  for (const o of sel.options) {
+    if (!o.dataset.label) o.dataset.label = o.textContent;
+    const t = ['hour', 'evening', 'morning', 'monday'].includes(o.value) && sendLaterTime(o.value);
+    o.textContent = t ? `${o.dataset.label} · ${new Date(t * 1000).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })}` : o.dataset.label;
+    o.hidden = o.value === 'evening' && new Date().getHours() >= 17;
+  }
+  sel.value = v;
+  sel.classList.toggle('on', !!v);
+  sel.hidden = v === 'pick'; // the time field takes its place; × goes back to Send now
+  $('cAtBox').hidden = v !== 'pick';
+  if (v === 'pick') {
+    $('cAt').min = localInput(Date.now() / 1000);
+    $('cAt').value = localInput(pickAt || sendLaterTime('morning'));
+  }
+  $('cSend').firstChild.textContent = v ? 'Schedule ' : 'Send ';
+}
+$('cWhen').onchange = () => { setWhen($('cWhen').value); if ($('cWhen').value === 'pick') $('cAt').focus(); };
+$('cAtX').onclick = () => { setWhen(''); $('cWhen').focus(); };
 $('cClose').onclick = () => closeCompose();
 $('composeScrim').addEventListener('keydown', (e) => {
   if (e.key === 'Escape') { e.preventDefault(); closeCompose(); }
   if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); $('composeForm').requestSubmit(); }
 });
 $('writeBtn').onclick = () => openCompose({});
+
+// ---------- AI reply drafts: your own model, Inlet's guidance ----------
+const aiReady = () => !!(state.ai?.url && state.ai?.model);
+const loadAi = async () => { try { state.ai = await invoke('ai_settings'); } catch { state.ai = null; } };
+const isLocal = (url) => { try { return ['localhost', '127.0.0.1', '[::1]'].includes(new URL(url).hostname); } catch { return true; } };
+
+function openAiMenu(fromKeyboard) {
+  const row = state.open, m = state.opened;
+  if (!row || !m || m.sent || !aiReady()) return;
+  openMenu({ title: '', items: [], anchor: $('aiBtn'), fromKeyboard, onPick() {} });
+  $('menu').innerHTML = `<div class="title">Draft a reply with ${esc(state.ai.model)}</div>
+    <form class="newfolder"><input placeholder="What should it say? (optional)" autocomplete="off">
+    <div class="hint">Enter to write it. You check it before it's sent.</div></form>`;
+  const form = $('menu').querySelector('form'), input = form.querySelector('input');
+  input.focus();
+  form.onsubmit = (e) => { e.preventDefault(); closeMenu(); aiDraft(row, input.value); };
+}
+
+// Opens the reply right away; the draft lands on top when the model is done.
+async function aiDraft(row, instruction) {
+  reply(false);
+  const c = compose, quote = $('cBody').value;
+  if (!c) return;
+  note(`Writing with ${state.ai.model}…`);
+  $('cErr').classList.add('busy');
+  try {
+    const text = await invoke('ai_draft', { id: row.id, instruction });
+    if (compose !== c) return;
+    if ($('cBody').value !== quote) return note('You started writing, so the AI draft was left out.');
+    $('cBody').value = text + quote;
+    $('cBody').focus();
+    $('cBody').setSelectionRange(0, 0);
+    $('cBody').scrollTop = 0;
+    note(`Drafted by ${state.ai.model} · read it before sending`);
+    saveDraft();
+  } catch (e) {
+    if (compose === c) { note(''); $('cErr').textContent = `No AI draft: ${e}`; }
+  } finally {
+    $('cErr').classList.remove('busy');
+  }
+}
 
 // ---------- Toast ----------
 function toast(text, withUndo = false) {
@@ -1079,6 +1187,20 @@ async function renderSettings() {
       <p class="note err" id="filterErr"></p>
     </section>
     <section>
+      <h3>AI replies</h3>
+      <form class="group aiform" id="aiForm">
+        <label class="item"><span>Server</span><input name="url" value="${esc(state.ai?.url || '')}" placeholder="http://localhost:11434/v1" autocomplete="off" spellcheck="false"></label>
+        <label class="item"><span>Model</span><input name="model" list="aiModels" value="${esc(state.ai?.model || '')}" placeholder="llama3.2" autocomplete="off" spellcheck="false">
+          <button type="button" id="aiCheck">Find models</button></label>
+        <datalist id="aiModels"></datalist>
+        <label class="item"><span>About you</span><input name="notes" value="${esc(state.ai?.notes || '')}" placeholder="My name is Adam. I write short, friendly replies." autocomplete="off"></label>
+        <div class="item save"><button type="submit" class="go">Save</button></div>
+      </form>
+      <p class="note">Inlet doesn't come with a model: you bring your own. Run one on your Mac with <a href="https://ollama.com" data-link>Ollama</a> or <a href="https://lmstudio.ai" data-link>LM Studio</a>, then paste its address here. Inlet adds the guidance: same language, your tone, short, and no made-up facts. Open an email and press D.</p>
+      ${state.ai?.url && !isLocal(state.ai.url) ? '<p class="note err">This server isn\'t on your Mac. Emails you draft replies to are sent to it.</p>' : ''}
+      <p class="note err" id="aiErr"></p>
+    </section>
+    <section>
       <h3>Sorted senders</h3>
       ${rules.length ? `<div class="group">${rules.map((r) => `<div class="item">
           <span class="e">${esc(r.addr)}</span>
@@ -1090,6 +1212,16 @@ async function renderSettings() {
 }
 
 $('settings').addEventListener('submit', async (e) => {
+  if (e.target.id === 'aiForm') {
+    e.preventDefault();
+    const f = Object.fromEntries(new FormData(e.target));
+    try {
+      await invoke('set_ai_settings', { settings: f });
+      await loadAi();
+      toast(aiReady() ? 'AI replies are on. Open an email and press D' : 'Saved');
+      return renderSettings();
+    } catch (err) { return ($('aiErr').textContent = String(err)); }
+  }
   if (e.target.id !== 'filterForm') return;
   e.preventDefault();
   const f = new FormData(e.target), dest = JSON.parse(f.get('target'));
@@ -1127,6 +1259,23 @@ function editInline(span, value, placeholder, onSave) {
 }
 
 $('settings').addEventListener('click', async (e) => {
+  const link = e.target.closest('a[data-link]');
+  if (link) { e.preventDefault(); return openLink(link.href); }
+  if (e.target.id === 'aiCheck') {
+    const url = $('aiForm').url.value || $('aiForm').url.placeholder;
+    $('aiErr').textContent = '';
+    e.target.textContent = 'Looking…';
+    try {
+      const models = await invoke('check_ai', { url });
+      $('aiModels').innerHTML = models.map((m) => `<option value="${esc(m)}">`).join('');
+      if (!$('aiForm').url.value) $('aiForm').url.value = url;
+      if (!$('aiForm').model.value && models[0]) $('aiForm').model.value = models[0];
+      $('aiErr').textContent = models.length ? '' : 'The server runs, but has no models yet. In Ollama: ollama pull llama3.2';
+      e.target.textContent = models.length ? `${models.length} found ✓` : 'Find models';
+      if (models.length) $('aiForm').model.focus();
+    } catch (err) { $('aiErr').textContent = String(err); e.target.textContent = 'Find models'; }
+    return;
+  }
   const b = e.target.closest('button');
   if (!b || b.closest('form')) return; // the filter form has its own submit
   if (b.dataset.rename) return startRename(+b.dataset.rename);
@@ -1229,6 +1378,7 @@ document.addEventListener('keydown', (e) => {
     case 'r': if (state.open) { e.preventDefault(); reply(true); } break;
     case 'a': if (state.opened?.reply_all_cc) { e.preventDefault(); reply(true, true); } break;
     case 'f': if (state.open) { e.preventDefault(); forward(true); } break;
+    case 'd': if (state.open && $('aiBtn')) { e.preventDefault(); openAiMenu(true); } break;
     case 'c': e.preventDefault(); openCompose({}, true); break;
     case 'z': undo(); break;
     case 'Tab': e.preventDefault(); selectBox(state.box === 'needs' ? 'other' : 'needs'); break; // from Sent/Drafts: back to the inbox
@@ -1239,7 +1389,7 @@ document.addEventListener('keydown', (e) => {
 if (tauri) tauri.event.listen('synced', (ev) => afterSync(ev.payload));
 
 (async () => {
-  await loadAccounts();
+  await Promise.all([loadAccounts(), loadAi()]);
   render();
   await sync();
 })();
@@ -1340,7 +1490,7 @@ function demoInvoke(cmd, args = {}) {
       const id = args.id ?? Date.now();
       const old = d.drafts.find((x) => x.id === id);
       const files = args.files ?? old?.files ?? [];
-      d.drafts = [{ id, account_id: args.account, to_addr: args.to, cc_addr: args.cc, subject: args.subject, body: args.body, reply_to_id: args.replyToId, updated: Math.floor(Date.now() / 1000), files, has_files: files.length > 0 }, ...d.drafts.filter((x) => x.id !== id)];
+      d.drafts = [{ id, account_id: args.account, to_addr: args.to, cc_addr: args.cc, subject: args.subject, body: args.body, reply_to_id: args.replyToId, updated: Math.floor(Date.now() / 1000), files, has_files: files.length > 0, send_at: old?.send_at ?? null, remind_at: old?.remind_at ?? null }, ...d.drafts.filter((x) => x.id !== id)];
       return ok(id);
     }
     case 'list_drafts': return ok(d.drafts.filter((x) => !args.account || x.account_id === args.account));
@@ -1348,6 +1498,11 @@ function demoInvoke(cmd, args = {}) {
     case 'message_files': return ok(args.id === 2 ? [{ name: 'kitchen-quote.pdf', mime: 'application/pdf', data: btoa('%PDF-1.4 demo') }] : []);
     case 'save_attachment': return ok('kitchen-quote.pdf');
     case 'add_outlook': return Promise.reject('This is the browser demo. Open the real app to sign in with Microsoft.');
+    case 'schedule_draft': Object.assign(d.drafts.find((x) => x.id === args.id), { send_at: args.sendAt, remind_at: args.remindAt }); return ok();
+    case 'ai_settings': return ok(d.ai ||= { url: 'http://localhost:11434/v1', model: 'llama3.2', notes: '' });
+    case 'set_ai_settings': d.ai = { url: args.settings.url.trim().replace(/\/+$/, ''), model: args.settings.model.trim(), notes: args.settings.notes.trim() }; return ok();
+    case 'check_ai': return new Promise((r) => setTimeout(() => r(['llama3.2', 'qwen3:8b', 'gemma3']), 400));
+    case 'ai_draft': return new Promise((r) => setTimeout(() => r(`Hi Ola,\n\nThanks for the quote. ${args.instruction ? args.instruction.trim() + '. ' : ''}Could you tell me when [day] works for the start?\n\nBest,\nAdam`), 900));
     case 'delete_draft': d.drafts = d.drafts.filter((x) => x.id !== args.id); return ok();
     case 'list_folders': return ok(d.folders);
     case 'sync_folder':

@@ -11,6 +11,7 @@ use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use sync::Auth;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use tauri::{Emitter, Manager, State};
 
 struct App {
@@ -164,6 +165,29 @@ fn sync_now(handle: &tauri::AppHandle, db: &Arc<Mutex<Connection>>, lock: &Arc<M
     };
     notify(handle, &fresh, &woke);
     report
+}
+
+/// Instant mail for one account: wait for the server to say the inbox changed, then check.
+/// Ends when the account is removed. Network trouble: retry, waiting longer each time (up to 10 minutes).
+fn watch(handle: tauri::AppHandle, db: Arc<Mutex<Connection>>, lock: Arc<Mutex<()>>, id: i64) {
+    let mut pause = 15;
+    loop {
+        let Ok(acct) = store::account(&db.lock().unwrap(), id) else { return };
+        match auth(&acct).and_then(|a| sync::wait_for_mail(&acct, &a, Duration::from_secs(25 * 60))) {
+            Ok(changed) => {
+                pause = 15;
+                if changed {
+                    drop(lock.lock()); // a check already running may have missed this; wait for it, then check again
+                    let r = sync_now(&handle, &db, &lock);
+                    handle.emit("synced", r).ok();
+                }
+            }
+            Err(_) => {
+                std::thread::sleep(Duration::from_secs(pause));
+                pause = (pause * 2).min(600);
+            }
+        }
+    }
 }
 
 /// A Mac notification for new "Needs you" mail and for snoozed mail coming back. Newsletters stay quiet.
@@ -591,32 +615,71 @@ fn draft_files(app: State<App>, id: i64) -> Result<Vec<FileData>, String> {
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 async fn send(app: State<'_, App>, account: i64, to: String, cc: String, subject: String, body: String, reply_to_id: Option<i64>, draft_id: Option<i64>, files: Vec<FileData>, remind_at: Option<i64>) -> Result<(), String> {
+    let files = files.into_iter().map(FileData::into_file).collect::<Result<_, _>>()?;
+    let draft = store::Draft { id: 0, account_id: account, to_addr: to, cc_addr: cc, subject, body, reply_to_id, updated: 0, has_files: false, send_at: None, remind_at };
+    let db = app.db.clone();
+    blocking(move || deliver(&db, &draft, files)).await?;
+    if let Some(id) = draft_id {
+        store::delete_draft(&app.db.lock().unwrap(), id).map_err(err)?;
+    }
+    Ok(())
+}
+
+/// Send one email (Send, and Send later when its time comes). Replies keep their conversation.
+fn deliver(db: &Arc<Mutex<Connection>>, d: &store::Draft, files: Vec<sync::File>) -> Result<(), String> {
     let (acct, original) = {
-        let d = app.db.lock().unwrap();
-        let acct = store::account(&d, account).map_err(err)?;
-        let original = match reply_to_id {
-            Some(id) => store::get(&d, id).map_err(err)?,
+        let db = db.lock().unwrap();
+        let acct = store::account(&db, d.account_id).map_err(err)?;
+        let original = match d.reply_to_id {
+            Some(id) => store::get(&db, id).map_err(err)?,
             None => None,
         };
         (acct, original)
     };
     let out = sync::Outgoing {
-        to,
-        cc,
-        subject,
-        body,
+        to: d.to_addr.clone(),
+        cc: d.cc_addr.clone(),
+        subject: d.subject.clone(),
+        body: d.body.clone(),
         in_reply_to: original.as_ref().and_then(|o| o.msg_id.clone()),
         references: original.and_then(|o| o.refs),
-        files: files.into_iter().map(FileData::into_file).collect::<Result<_, _>>()?,
+        files,
     };
-    let msg_id = blocking(move || sync::send(&acct, &auth(&acct)?, &out)).await?;
-    if let (Some(due), false) = (remind_at, msg_id.is_empty()) {
-        store::add_followup(&app.db.lock().unwrap(), &msg_id, due).map_err(err)?;
-    }
-    if let Some(id) = draft_id {
-        store::delete_draft(&app.db.lock().unwrap(), id).map_err(err)?;
+    let msg_id = sync::send(&acct, &auth(&acct)?, &out)?;
+    if let (Some(due), false) = (d.remind_at, msg_id.is_empty()) {
+        store::add_followup(&db.lock().unwrap(), &msg_id, due).map_err(err)?;
     }
     Ok(())
+}
+
+fn now() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+}
+
+/// Send later: send every scheduled draft whose time has come. If one fails it goes back to Drafts
+/// (unscheduled, with a notification), so it's never sent twice or retried forever.
+fn send_due(handle: &tauri::AppHandle, db: &Arc<Mutex<Connection>>) {
+    use tauri_plugin_notification::NotificationExt;
+    let due = store::due_drafts(&db.lock().unwrap(), now()).unwrap_or_default();
+    for (d, files) in due {
+        // Taken off the schedule first: a slow send can't be picked up twice.
+        store::schedule_draft(&db.lock().unwrap(), d.id, None, None).ok();
+        let files: Vec<FileData> = serde_json::from_str(&files).unwrap_or_default();
+        let sent = files.into_iter().map(FileData::into_file).collect::<Result<_, _>>().and_then(|f| deliver(db, &d, f));
+        match sent {
+            Ok(()) => { store::delete_draft(&db.lock().unwrap(), d.id).ok(); }
+            Err(e) => {
+                let subject = if d.subject.is_empty() { "(no subject)" } else { &d.subject };
+                handle.notification().builder().title("Scheduled email not sent").body(format!("“{subject}” is back in Drafts. {e}")).show().ok();
+            }
+        }
+        handle.emit("synced", SyncReport { added: 0, errors: vec![] }).ok();
+    }
+}
+
+#[tauri::command]
+fn schedule_draft(app: State<App>, id: i64, send_at: Option<i64>, remind_at: Option<i64>) -> Result<(), String> {
+    store::schedule_draft(&app.db.lock().unwrap(), id, send_at, remind_at).map_err(err)
 }
 
 // ---------- Drafts (saved on this Mac while you type) ----------
@@ -624,8 +687,7 @@ async fn send(app: State<'_, App>, account: i64, to: String, cc: String, subject
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 fn save_draft(app: State<App>, id: Option<i64>, account: i64, to: String, cc: String, subject: String, body: String, reply_to_id: Option<i64>, files: Option<Vec<FileData>>) -> Result<i64, String> {
-    let updated = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
-    let d = store::Draft { id: id.unwrap_or(0), account_id: account, to_addr: to, cc_addr: cc, subject, body, reply_to_id, updated, has_files: false };
+    let d = store::Draft { id: id.unwrap_or(0), account_id: account, to_addr: to, cc_addr: cc, subject, body, reply_to_id, updated: now(), has_files: false, send_at: None, remind_at: None };
     let files = files.map(|f| serde_json::to_string(&f)).transpose().map_err(err)?;
     store::save_draft(&app.db.lock().unwrap(), &d, files.as_deref()).map_err(err)
 }
@@ -779,6 +841,141 @@ fn remove_contact(app: State<App>, addr: String) -> Result<(), String> {
     store::remove_contact(&app.db.lock().unwrap(), &addr).map_err(err)
 }
 
+// ---------- AI reply drafts (your own model) ----------
+// Inlet brings the guidance; you bring the model. Any server that speaks the OpenAI chat API works:
+// Ollama (http://localhost:11434/v1), LM Studio (http://localhost:1234/v1), llama.cpp, vLLM…
+// ponytail: no API key field; add one when someone points it at a hosted model.
+
+#[derive(Serialize, Deserialize)]
+struct AiSettings {
+    url: String,
+    model: String,
+    notes: String,
+}
+
+#[tauri::command]
+fn ai_settings(app: State<App>) -> AiSettings {
+    let db = app.db.lock().unwrap();
+    AiSettings { url: store::setting(&db, "ai_url"), model: store::setting(&db, "ai_model"), notes: store::setting(&db, "ai_notes") }
+}
+
+#[tauri::command]
+fn set_ai_settings(app: State<App>, settings: AiSettings) -> Result<(), String> {
+    let db = app.db.lock().unwrap();
+    let url = settings.url.trim().trim_end_matches('/');
+    if !url.is_empty() && !url.starts_with("http://") && !url.starts_with("https://") {
+        return Err("The server address starts with http:// or https://".into());
+    }
+    store::set_setting(&db, "ai_url", url).map_err(err)?;
+    store::set_setting(&db, "ai_model", settings.model.trim()).map_err(err)?;
+    store::set_setting(&db, "ai_notes", settings.notes.trim()).map_err(err)
+}
+
+fn ai_agent(seconds: u64) -> ureq::Agent {
+    ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(5)).timeout(Duration::from_secs(seconds)).build()
+}
+
+fn ai_error(url: &str, e: ureq::Error) -> String {
+    match e {
+        ureq::Error::Status(404, _) => format!("{url} answered, but not like an OpenAI-style server. Does the address end in /v1?"),
+        ureq::Error::Status(code, r) => format!("The model server said {code}: {}", r.into_string().unwrap_or_default().chars().take(200).collect::<String>()),
+        _ => format!("Can't reach {url}. Is your model app (Ollama, LM Studio…) running?"),
+    }
+}
+
+/// The models the server has, so Settings can offer them.
+#[tauri::command]
+async fn check_ai(url: String) -> Result<Vec<String>, String> {
+    let url = url.trim().trim_end_matches('/').to_string();
+    blocking(move || {
+        let body = ai_agent(10).get(&format!("{url}/models")).call().map_err(|e| ai_error(&url, e))?.into_string().map_err(err)?;
+        let v: serde_json::Value = serde_json::from_str(&body).map_err(|_| format!("{url} answered, but not like an OpenAI-style server."))?;
+        Ok(v["data"].as_array().into_iter().flatten().filter_map(|m| m["id"].as_str().map(String::from)).collect())
+    })
+    .await
+}
+
+/// Inlet's guidance for the model. The writer's own notes go last so they win.
+fn ai_prompt(name: &str, notes: &str) -> String {
+    let sign = if name.is_empty() { "a short sign-off".to_string() } else { format!("a short sign-off and the name {name}") };
+    let mut p = format!(
+        "You draft email replies for the person who received the latest email. Write only the body of the reply: \
+no subject line, no quoted email, no explanation of what you did.\n\
+- Write in the language of the latest email. Match its tone: formal stays formal, casual stays casual.\n\
+- Be brief, warm and plain. Answer every question in the email. Short paragraphs, no filler, no buzzwords.\n\
+- Never invent facts, dates, times, numbers, prices, names or promises. Where only the writer knows something, \
+leave a placeholder in square brackets, like [day] or [price].\n\
+- If the writer says what to reply, say exactly that, in good words. Don't add new commitments.\n\
+- Start with a greeting that fits the language and tone. End with {sign}."
+    );
+    if !notes.is_empty() {
+        p += &format!("\n\nAbout the writer (follow this): {notes}");
+    }
+    p
+}
+
+/// Earlier emails, oldest first, then the one being answered. Long emails are cut so small models keep up.
+fn ai_thread(earlier: &[store::Full], latest: &store::Full) -> String {
+    let show = |m: &store::Full, max: usize| {
+        let who = if m.kind == "sent" { "Me".to_string() } else if m.from_name.is_empty() { m.from_addr.clone() } else { format!("{} <{}>", m.from_name, m.from_addr) };
+        // Quoted history repeats what's already above.
+        let body: String = m.text.lines().filter(|l| !l.trim_start().starts_with('>')).collect::<Vec<_>>().join("\n");
+        format!("From: {who}\nSubject: {}\n\n{}", m.subject, body.trim().chars().take(max).collect::<String>())
+    };
+    let mut parts: Vec<String> = earlier.iter().rev().take(4).rev().map(|m| show(m, 1500)).collect();
+    parts.push(show(latest, 6000));
+    parts.join("\n\n---\n\n")
+}
+
+/// Strip what reasoning models think out loud, and stray wrapping.
+fn ai_clean(reply: &str) -> String {
+    let mut r = reply.to_string();
+    while let (Some(a), Some(b)) = (r.find("<think>"), r.find("</think>")) {
+        if b < a { break }
+        r.replace_range(a..b + "</think>".len(), "");
+    }
+    r.trim().trim_matches('`').trim().to_string()
+}
+
+#[tauri::command]
+async fn ai_draft(app: State<'_, App>, id: i64, instruction: String) -> Result<String, String> {
+    let (settings, latest, earlier, name) = {
+        let db = app.db.lock().unwrap();
+        let s = AiSettings { url: store::setting(&db, "ai_url"), model: store::setting(&db, "ai_model"), notes: store::setting(&db, "ai_notes") };
+        let latest = store::get(&db, id).map_err(err)?.ok_or("This email is gone.")?;
+        let earlier: Vec<store::Full> = store::conversation(&db, id).map_err(err)?.iter()
+            .filter(|r| r.date <= latest.date)
+            .filter_map(|r| store::get(&db, r.id).ok().flatten())
+            .filter(|m| m.body_loaded)
+            .collect();
+        let acct = store::account(&db, latest.account_id).map_err(err)?;
+        let name = acct.name.unwrap_or_default().split_whitespace().next().unwrap_or("").to_string();
+        (s, latest, earlier, name)
+    };
+    if settings.url.is_empty() || settings.model.is_empty() {
+        return Err("Set up AI replies in Settings first.".into());
+    }
+    let mut ask = format!("The conversation, oldest first:\n\n{}\n\nWrite my reply to the latest email.", ai_thread(&earlier, &latest));
+    if !instruction.trim().is_empty() {
+        ask += &format!("\nWhat I want to say: {}", instruction.trim());
+    }
+    let req = serde_json::json!({
+        "model": settings.model,
+        "messages": [{ "role": "system", "content": ai_prompt(&name, &settings.notes) }, { "role": "user", "content": ask }],
+        "temperature": 0.4,
+        "stream": false,
+    });
+    let url = settings.url;
+    blocking(move || {
+        let body = ai_agent(180).post(&format!("{url}/chat/completions")).set("Content-Type", "application/json")
+            .send_string(&req.to_string()).map_err(|e| ai_error(&url, e))?.into_string().map_err(err)?;
+        let v: serde_json::Value = serde_json::from_str(&body).map_err(|_| "The model server sent something Inlet can't read.".to_string())?;
+        let text = ai_clean(v["choices"][0]["message"]["content"].as_str().unwrap_or(""));
+        if text.is_empty() { Err("The model gave an empty answer. Try again, or another model.".into()) } else { Ok(text) }
+    })
+    .await
+}
+
 /// Hand a web address or a file to the system's default app.
 fn open_url(target: &str) -> Result<(), String> {
     #[cfg(target_os = "macos")]
@@ -811,12 +1008,34 @@ fn main() {
             let db = Arc::new(Mutex::new(store::open(dir.join("mail.db").to_str().unwrap())?));
             let syncing = Arc::new(Mutex::new(()));
 
-            // Check for new mail every 2 minutes. ponytail: polling; IMAP IDLE push when it matters.
+            // A full check every 5 minutes: Sent, folders, and servers without push.
             let (d, l, handle) = (db.clone(), syncing.clone(), app.handle().clone());
             std::thread::spawn(move || loop {
-                std::thread::sleep(std::time::Duration::from_secs(120));
+                std::thread::sleep(Duration::from_secs(300));
                 let r = sync_now(&handle, &d, &l);
                 handle.emit("synced", r).ok();
+            });
+
+            // Instant mail: one push connection per account. New accounts are picked up within 30 seconds.
+            let (d, l, handle) = (db.clone(), syncing.clone(), app.handle().clone());
+            std::thread::spawn(move || {
+                let mut watching: std::collections::HashMap<i64, std::thread::JoinHandle<()>> = Default::default();
+                loop {
+                    for a in store::accounts(&d.lock().unwrap()).unwrap_or_default() {
+                        if watching.get(&a.id).is_none_or(|t| t.is_finished()) {
+                            let (h, d, l) = (handle.clone(), d.clone(), l.clone());
+                            watching.insert(a.id, std::thread::spawn(move || watch(h, d, l, a.id)));
+                        }
+                    }
+                    std::thread::sleep(Duration::from_secs(30));
+                }
+            });
+
+            // Send later: send scheduled drafts when their time comes.
+            let (d, handle) = (db.clone(), app.handle().clone());
+            std::thread::spawn(move || loop {
+                std::thread::sleep(Duration::from_secs(20));
+                send_due(&handle, &d);
             });
 
             app.manage(App { db, syncing });
@@ -832,7 +1051,7 @@ fn main() {
         .invoke_handler(tauri::generate_handler![
             list_accounts, add_account, add_outlook, remove_account, sync, list_messages, open_message, archive, send, save_draft, list_drafts,
             delete_draft, draft_files, message_files, save_attachment, set_sender_box, sender_rules, forget_sender, snooze, rename_account, list_folders, sync_folder, create_folder, move_message, list_filters, add_filter, delete_filter, open_link,
-            conversation, unsubscribe, list_people, save_contact, remove_contact
+            conversation, unsubscribe, list_people, save_contact, remove_contact, schedule_draft, ai_settings, set_ai_settings, check_ai, ai_draft
         ])
         .run(tauri::generate_context!())
         .expect("Inlet failed to start");
@@ -840,7 +1059,7 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
-    use super::{clean_link, free_path, pct, render, reply_all_cc};
+    use super::{ai_clean, ai_prompt, ai_thread, clean_link, free_path, pct, render, reply_all_cc, store};
 
     #[test]
     fn links_lose_their_click_tracking() {
@@ -868,6 +1087,20 @@ mod tests {
         assert!(remote);
         let (_, remote, n, _) = render(Some(r#"<p>x</p><img src="https://t.co/p.gif" height="1" width="1">"#), "", false);
         assert_eq!((remote, n), (false, 1), "only a tracker: no 'Load images' nag");
+    }
+
+    #[test]
+    fn ai_guidance_and_cleanup() {
+        assert!(ai_prompt("Adam", "").contains("the name Adam"));
+        assert!(ai_prompt("", "Short replies.").ends_with("Short replies."));
+        assert_eq!(ai_clean("<think>hmm\nok</think>\n\nHi Ola,\nYes. "), "Hi Ola,\nYes.");
+        let m = |kind: &str, text: &str| store::Full {
+            kind: kind.into(), account_id: 1, folder: "INBOX".into(), uid: 1, from_name: "Ola".into(), from_addr: "ola@x.pl".into(),
+            to_addr: "".into(), cc_addr: "".into(), subject: "Kawa?".into(), date: 1, html: None, text: text.into(), body_loaded: true,
+            msg_id: None, refs: None, reply_to: None, files: "[]".into(), unsub: None, has_list: false, seen: true,
+        };
+        let t = ai_thread(&[m("sent", "Hej!")], &m("inbox", "Jutro?\n> Hej!"));
+        assert!(t.starts_with("From: Me") && t.contains("From: Ola <ola@x.pl>") && t.ends_with("Jutro?"));
     }
 
     #[test]
