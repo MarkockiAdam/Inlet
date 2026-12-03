@@ -134,7 +134,7 @@ cd ui && python3 -m http.server 8765
 - [ ] Signed and notarized download
 - [ ] Windows and Linux
 
-Ideas and bug reports are welcome in [Issues](https://github.com/MarkockiAdam/Inlet/issues).
+Questions and ideas are welcome in [Discussions](https://github.com/MarkockiAdam/Inlet/discussions), bug reports in [Issues](https://github.com/MarkockiAdam/Inlet/issues).
 
 ## Contributing
 
