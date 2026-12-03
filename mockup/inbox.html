@@ -1,0 +1,386 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Inlet · early mockup</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root {
+    --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+    --ink: #1d1d1f;
+    --ink-2: #6e6e73;
+    --ink-3: #a1a1a6;
+    --line: rgba(0,0,0,0.06);
+    --blue: #2457f5;
+    --icloud: #4aa3ff;
+    --gmail: #ea4335;
+    --outlook: #0f6cbd;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    font: 13px/1.35 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
+    color: var(--ink);
+    -webkit-font-smoothing: antialiased;
+    background:
+      radial-gradient(60% 80% at 10% 20%, #ffd6c9 0%, transparent 60%),
+      radial-gradient(50% 70% at 90% 10%, #c9dcff 0%, transparent 60%),
+      radial-gradient(60% 70% at 70% 90%, #ffe7b8 0%, transparent 60%),
+      radial-gradient(50% 60% at 20% 90%, #d8f3e6 0%, transparent 60%),
+      #f3efe9;
+    display: grid; place-items: center;
+    overflow: hidden;
+  }
+
+  .window {
+    width: min(1180px, 96vw); height: min(760px, 92vh);
+    display: grid; grid-template-columns: 232px 1fr;
+    border-radius: 14px; overflow: hidden;
+    background: rgba(246,246,248,0.55);
+    backdrop-filter: blur(40px) saturate(180%);
+    -webkit-backdrop-filter: blur(40px) saturate(180%);
+    box-shadow: 0 0 0 0.5px rgba(0,0,0,0.18), 0 30px 80px -20px rgba(40,30,20,0.35), 0 10px 30px -10px rgba(40,30,20,0.2);
+  }
+
+  /* ---------- Sidebar ---------- */
+  .sidebar { padding: 14px 10px; display: flex; flex-direction: column; gap: 14px; user-select: none; }
+  .lights { display: flex; gap: 8px; padding: 2px 6px 4px; }
+  .lights i { width: 12px; height: 12px; border-radius: 50%; display: block; }
+  .lights i:nth-child(1) { background: #ff5f57; } .lights i:nth-child(2) { background: #febc2e; } .lights i:nth-child(3) { background: #28c840; }
+
+  .search {
+    display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-radius: 8px;
+    background: rgba(0,0,0,0.05); color: var(--ink-2); cursor: text;
+  }
+  .search input { all: unset; flex: 1; color: var(--ink); min-width: 0; }
+  .search input::placeholder { color: var(--ink-2); }
+  kbd {
+    font: 11px/1 -apple-system, system-ui, sans-serif; color: var(--ink-3);
+    padding: 3px 5px; border-radius: 5px; background: rgba(0,0,0,0.05);
+  }
+
+  .group-label { font-size: 11px; font-weight: 600; color: var(--ink-3); padding: 0 10px 4px; letter-spacing: .02em; }
+  .nav { display: flex; flex-direction: column; gap: 1px; }
+  .nav button {
+    all: unset; display: flex; align-items: center; gap: 10px; padding: 6px 10px; border-radius: 7px;
+    color: var(--ink); cursor: default;
+    transition: transform 160ms var(--ease-out);
+  }
+  .nav button:active { transform: scale(0.98); }
+  .nav button.on { background: rgba(0,0,0,0.07); font-weight: 500; }
+  .nav .count { margin-left: auto; color: var(--ink-3); font-size: 12px; font-variant-numeric: tabular-nums; }
+  .nav .hint { margin-left: auto; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+  .ico { width: 16px; height: 16px; flex: none; color: var(--ink-2); }
+
+  .me { margin-top: auto; display: flex; align-items: center; gap: 10px; padding: 6px 10px; color: var(--ink-2); }
+
+  /* ---------- Main panel ---------- */
+  .panel {
+    margin: 8px 8px 8px 0; border-radius: 10px; background: #fff;
+    box-shadow: 0 0 0 0.5px rgba(0,0,0,0.08), 0 1px 3px rgba(0,0,0,0.04);
+    display: flex; flex-direction: column; overflow: hidden; position: relative;
+  }
+  .head { display: flex; align-items: center; gap: 10px; padding: 16px 22px 10px; }
+  .head h1 { font-size: 17px; font-weight: 600; margin: 0; letter-spacing: -0.01em; }
+  .head .sp { flex: 1; }
+  .iconbtn {
+    all: unset; width: 28px; height: 28px; display: grid; place-items: center; border-radius: 7px; color: var(--ink-2);
+    transition: transform 160ms var(--ease-out), background-color 150ms ease;
+  }
+  @media (hover: hover) and (pointer: fine) { .iconbtn:hover { background: rgba(0,0,0,0.05); } }
+  .iconbtn:active { transform: scale(0.95); }
+
+  .chips { display: flex; gap: 6px; padding: 0 18px 8px; }
+  .chip {
+    all: unset; display: inline-flex; align-items: center; gap: 6px; padding: 5px 11px; border-radius: 999px;
+    color: var(--ink-2); font-weight: 500; cursor: default;
+    transition: transform 160ms var(--ease-out), background-color 150ms ease;
+  }
+  .chip:active { transform: scale(0.97); }
+  .chip.on { background: #f1f1f3; color: var(--ink); box-shadow: inset 0 0 0 0.5px rgba(0,0,0,0.08); }
+  .chip .n { font-size: 11px; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+  .chip.needs.on .n { color: var(--blue); }
+
+  .list { flex: 1; overflow: auto; padding: 0 10px 24px; }
+  .day { font-size: 12px; color: var(--ink-3); padding: 14px 12px 6px; }
+  .row {
+    display: grid; grid-template-columns: 24px 150px 1fr auto 44px; align-items: center; gap: 12px;
+    padding: 8px 12px; border-radius: 8px; cursor: default;
+  }
+  .row.sel { background: #f2f4f8; box-shadow: inset 0 0 0 0.5px rgba(36,87,245,0.18); }
+  .row .av {
+    width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center;
+    font-size: 10px; font-weight: 600; color: #fff; position: relative;
+  }
+  .row .av .acct { position: absolute; right: -2px; bottom: -2px; width: 9px; height: 9px; border-radius: 50%; box-shadow: 0 0 0 2px #fff; }
+  .row .from { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row .from .c { color: var(--ink-3); font-weight: 400; margin-left: 4px; }
+  .row.unread .from::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--blue); margin-right: 6px; vertical-align: 1px; }
+  .row .txt { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ink-2); }
+  .row .txt b { color: var(--ink); font-weight: 600; margin-right: 6px; }
+  .row .tag { font-size: 11px; color: var(--ink-2); display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 999px; background: #f6f6f7; white-space: nowrap; }
+  .row .t { text-align: right; color: var(--ink-3); font-size: 12px; font-variant-numeric: tabular-nums; }
+
+  /* Reading view */
+  .read { flex: 1; overflow: auto; padding: 6px 48px 40px; }
+  .read .back { all: unset; color: var(--ink-2); display: inline-flex; gap: 6px; align-items: center; padding: 6px 0; cursor: default; }
+  .read h2 { font-size: 22px; letter-spacing: -0.015em; margin: 10px 0 14px; }
+  .read .meta { display: flex; align-items: center; gap: 10px; color: var(--ink-2); padding-bottom: 18px; border-bottom: 1px solid var(--line); }
+  .read .meta .av { width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; color: #fff; font-weight: 600; font-size: 12px; }
+  .read .body { font-size: 14px; line-height: 1.6; max-width: 620px; padding-top: 18px; }
+  .read .actions { display: flex; gap: 8px; margin-top: 28px; }
+  .btn {
+    all: unset; padding: 7px 14px; border-radius: 8px; font-weight: 500; cursor: default;
+    box-shadow: inset 0 0 0 0.5px rgba(0,0,0,0.15); display: inline-flex; gap: 8px; align-items: center;
+    transition: transform 160ms var(--ease-out);
+  }
+  .btn:active { transform: scale(0.97); }
+  .btn.primary { background: var(--ink); color: #fff; box-shadow: none; }
+  .btn.primary kbd { background: rgba(255,255,255,0.15); color: rgba(255,255,255,0.7); }
+
+  /* Inbox zero, the rare blue moment */
+  .zero { position: absolute; inset: 0; display: none; }
+  .zero.show { display: block; }
+  .zero canvas { position: absolute; inset: 0; width: 100%; height: 100%; image-rendering: pixelated; }
+  .zero .msg { position: absolute; left: 0; right: 0; top: 22%; text-align: center; color: #fff; }
+  .zero .msg h2 { font-size: 40px; letter-spacing: -0.03em; margin: 0 0 8px; font-weight: 600; }
+  .zero .msg p { margin: 0; opacity: .85; font-size: 14px; }
+  .zero .boat { position: absolute; left: 50%; top: 58%; transform: translateX(-50%); animation: bob 4s ease-in-out infinite; }
+  .zero .again { position: absolute; left: 50%; bottom: 76px; transform: translateX(-50%); background: #fff; }
+  .zero.show .msg, .zero.show .boat { animation: rise 600ms var(--ease-out) both; }
+  .zero.show .boat { animation: rise 600ms var(--ease-out) 80ms both, bob 4s ease-in-out 700ms infinite; }
+  @keyframes rise { from { opacity: 0; transform: translate(var(--x, 0), 10px); } to { opacity: 1; transform: translate(var(--x, 0), 0); } }
+  .zero .boat { --x: -50%; }
+  @keyframes bob { 0%,100% { transform: translate(-50%, 0) rotate(-1deg); } 50% { transform: translate(-50%, -4px) rotate(1deg); } }
+
+  /* Undo toast */
+  .toast {
+    position: absolute; left: 50%; bottom: 18px; transform: translate(-50%, 0); opacity: 1;
+    background: #1d1d1f; color: #fff; padding: 8px 8px 8px 14px; border-radius: 10px;
+    display: flex; gap: 12px; align-items: center; box-shadow: 0 10px 30px -8px rgba(0,0,0,.35);
+    transition: transform 220ms var(--ease-out), opacity 220ms var(--ease-out);
+  }
+  .toast.hide { transform: translate(-50%, 12px); opacity: 0; pointer-events: none; transition-duration: 150ms; }
+  .toast button { all: unset; padding: 4px 10px; border-radius: 6px; background: rgba(255,255,255,.12); font-weight: 500; }
+  .toast kbd { background: rgba(255,255,255,.12); color: rgba(255,255,255,.7); }
+
+  /* Shortcut legend */
+  .legend { position: fixed; bottom: 14px; left: 50%; transform: translateX(-50%); color: rgba(0,0,0,.45); font-size: 12px; display: flex; gap: 14px; }
+  .legend kbd { background: rgba(255,255,255,.6); color: rgba(0,0,0,.6); }
+
+  @media (prefers-reduced-motion: reduce) {
+    .zero .boat, .zero.show .msg, .zero.show .boat { animation: none; }
+    .toast, .toast.hide { transform: translate(-50%, 0); transition: opacity 150ms ease; }
+  }
+</style>
+</head>
+<body>
+
+<div class="window">
+  <aside class="sidebar">
+    <div class="lights"><i></i><i></i><i></i></div>
+
+    <label class="search">
+      <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="7" cy="7" r="4.5"/><path d="m10.5 10.5 3 3" stroke-linecap="round"/></svg>
+      <input id="q" placeholder="Search all mail" autocomplete="off">
+      <kbd>/</kbd>
+    </label>
+
+    <div>
+      <div class="nav">
+        <button class="on">
+          <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M2 9.5 3.6 3.8A1 1 0 0 1 4.6 3h6.8a1 1 0 0 1 1 .8L14 9.5V12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V9.5Z"/><path d="M2 9.5h3.5l1 1.5h3l1-1.5H14"/></svg>
+          All inboxes <span class="count" id="allCount"></span>
+        </button>
+        <button>
+          <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="5.5"/><path d="M8 5v3l2 1.5" stroke-linecap="round"/></svg>
+          Waiting for reply <span class="count">3</span>
+        </button>
+        <button>
+          <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="m2.5 8 11-5-4 11-2-4.5-5-1.5Z" stroke-linejoin="round"/></svg>
+          Sent
+        </button>
+      </div>
+    </div>
+
+    <div>
+      <div class="group-label">Accounts</div>
+      <div class="nav">
+        <button><span class="dot" style="background:var(--icloud)"></span>iCloud <span class="hint"><kbd>⌘1</kbd></span></button>
+        <button><span class="dot" style="background:var(--gmail)"></span>Gmail <span class="hint"><kbd>⌘2</kbd></span></button>
+        <button><span class="dot" style="background:var(--outlook)"></span>Outlook <span class="hint"><kbd>⌘3</kbd></span></button>
+      </div>
+    </div>
+
+    <div class="me">
+      <svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><circle cx="8" cy="8" r="2"/><path d="M8 1.5v2M8 12.5v2M1.5 8h2M12.5 8h2M3.4 3.4l1.4 1.4M11.2 11.2l1.4 1.4M3.4 12.6l1.4-1.4M11.2 4.8l1.4-1.4" stroke-linecap="round"/></svg>
+      Settings
+    </div>
+  </aside>
+
+  <main class="panel">
+    <div class="head">
+      <h1 id="title">All inboxes</h1>
+      <div class="sp"></div>
+      <button class="iconbtn" title="Write (C)"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M10.5 2.5 13.5 5.5 6 13H3v-3l7.5-7.5Z" stroke-linejoin="round"/></svg></button>
+    </div>
+    <div class="chips">
+      <button class="chip needs on" data-tab="needs">Needs you <span class="n" id="needsN"></span></button>
+      <button class="chip" data-tab="other">Other <span class="n" id="otherN"></span></button>
+    </div>
+
+    <div class="list" id="list"></div>
+    <div class="read" id="read" hidden></div>
+
+    <div class="zero" id="zero">
+      <canvas id="sky"></canvas>
+      <div class="msg"><h2>All clear.</h2><p>Nothing needs you right now. Go outside.</p></div>
+      <svg class="boat" width="64" height="58" viewBox="0 0 32 29" shape-rendering="crispEdges">
+        <rect x="15" y="2" width="2" height="20" fill="#111"/>
+        <path d="M17 4h1v1h1v2h1v2h1v2h1v3h1v3h1v3h-7Z" fill="#fff"/>
+        <path d="M14 8v13H8v-1h1v-2h1v-2h1v-3h1V10h1V8Z" fill="#fff"/>
+        <rect x="4" y="22" width="24" height="2" fill="#111"/>
+        <rect x="6" y="24" width="20" height="2" fill="#111"/>
+      </svg>
+      <button class="btn again" id="again">Bring the mail back</button>
+    </div>
+
+    <div class="toast hide" id="toast"><span id="toastText">Archived</span><button id="undo">Undo <kbd>Z</kbd></button></div>
+  </main>
+</div>
+
+<div class="legend">
+  <span><kbd>J</kbd> <kbd>K</kbd> move</span>
+  <span><kbd>↵</kbd> open</span>
+  <span><kbd>E</kbd> archive</span>
+  <span><kbd>Z</kbd> undo</span>
+  <span><kbd>Tab</kbd> Needs you / Other</span>
+  <span><kbd>/</kbd> search</span>
+</div>
+
+<script>
+const ACCT = { icloud: 'var(--icloud)', gmail: 'var(--gmail)', outlook: 'var(--outlook)' };
+const AV = ['#e07a5f','#3d5a80','#81b29a','#9b5de5','#f2a541','#577590','#c06c84','#4d908e'];
+
+// Placeholder people and content: invented for the mockup.
+let mail = [
+  { id: 1, box: 'needs', day: 'Today', from: 'Mia Novak', n: 2, acct: 'gmail', subj: 'Saturday plans?', prev: 'Thinking lunch at the river place, then a walk if the weather holds. You in?', t: '10:05', unread: true },
+  { id: 2, box: 'needs', day: 'Today', from: 'Tomasz Lis', n: 3, acct: 'outlook', subj: 'Re: Quote for the kitchen', prev: 'Updated the numbers like you asked. The tiles are cheaper if we order this week.', t: '9:41', unread: true },
+  { id: 3, box: 'needs', day: 'Today', from: 'Dr. Ewa Malik', n: 0, acct: 'icloud', subj: 'Appointment moved', prev: 'Your visit is now Thursday at 14:30. Reply to confirm or pick another time.', t: '8:12' },
+  { id: 4, box: 'needs', day: 'Yesterday', from: 'Jonas Berg', n: 4, acct: 'outlook', subj: 'Draft for Monday', prev: 'Could you look over the intro before Monday? It is the second section that bugs me.', t: '16:20' },
+  { id: 5, box: 'needs', day: 'Yesterday', from: 'Lena Ortiz', n: 0, acct: 'gmail', subj: 'Photos from the trip', prev: 'Finally uploaded everything. The one with the boat is my favourite.', t: '11:30' },
+  { id: 6, box: 'needs', day: 'This week', from: 'Landlord', n: 2, acct: 'icloud', subj: 'Heating check on the 12th', prev: 'A technician will come by between 9 and 12. Please let me know if that works.', t: 'Mon' },
+  { id: 7, box: 'other', day: 'Today', from: 'Weekly Digest', n: 0, acct: 'gmail', subj: 'Five things worth reading', prev: 'This week: slow software, fast mornings, and why nobody reads newsletters.', t: '7:00' },
+  { id: 8, box: 'other', day: 'Today', from: 'Airline Deals', n: 0, acct: 'outlook', subj: 'Winter sale is on', prev: 'Fly somewhere warm from 49. Offer ends Sunday.', t: '6:30' },
+  { id: 9, box: 'other', day: 'Yesterday', from: 'Shop Receipts', n: 0, acct: 'icloud', subj: 'Your order has shipped', prev: 'Tracking number inside. Estimated delivery Friday.', t: '18:02' },
+  { id: 10, box: 'other', day: 'Yesterday', from: 'App Updates', n: 0, acct: 'gmail', subj: 'What is new in version 4', prev: 'Dark mode, faster sync and a brand new icon.', t: '9:15' },
+  { id: 11, box: 'other', day: 'This week', from: 'Bank Notifications', n: 0, acct: 'outlook', subj: 'Your monthly statement is ready', prev: 'Log in to the app to see your November statement.', t: 'Tue' },
+];
+const original = structuredClone(mail);
+
+let tab = 'needs', sel = 0, open = null, q = '', lastArchived = null, toastTimer;
+const $ = id => document.getElementById(id);
+const initials = s => s.split(' ').map(w => w[0]).slice(0, 2).join('').toUpperCase();
+const color = m => AV[m.id % AV.length];
+const visible = () => mail.filter(m => m.box === tab && (!q || (m.from + m.subj + m.prev).toLowerCase().includes(q)));
+
+function render() {
+  const needs = mail.filter(m => m.box === 'needs').length, other = mail.filter(m => m.box === 'other').length;
+  $('needsN').textContent = needs; $('otherN').textContent = other; $('allCount').textContent = needs + other;
+  document.querySelectorAll('.chip').forEach(c => c.classList.toggle('on', c.dataset.tab === tab));
+
+  const list = visible();
+  sel = Math.max(0, Math.min(sel, list.length - 1));
+  $('zero').classList.toggle('show', tab === 'needs' && needs === 0 && !q);
+  if (tab === 'needs' && needs === 0 && !q) drawSky();
+
+  $('list').hidden = !!open; $('read').hidden = !open;
+  if (open) return renderRead(open);
+
+  let html = '', day = '';
+  list.forEach((m, i) => {
+    if (m.day !== day) { day = m.day; html += `<div class="day">${day}</div>`; }
+    html += `<div class="row ${i === sel ? 'sel' : ''} ${m.unread ? 'unread' : ''}" data-i="${i}">
+      <div class="av" style="background:${color(m)}">${initials(m.from)}<span class="acct" style="background:${ACCT[m.acct]}"></span></div>
+      <div class="from">${m.from}${m.n ? `<span class="c">${m.n}</span>` : ''}</div>
+      <div class="txt"><b>${m.subj}</b>${m.prev}</div>
+      <span class="tag"><span class="dot" style="background:${ACCT[m.acct]};width:6px;height:6px"></span>${m.acct === 'icloud' ? 'iCloud' : m.acct === 'gmail' ? 'Gmail' : 'Outlook'}</span>
+      <div class="t">${m.t}</div></div>`;
+  });
+  if (!list.length && q) html = `<div class="day">No mail matches “${q}”.</div>`;
+  $('list').innerHTML = html;
+  $('list').querySelector('.row.sel')?.scrollIntoView({ block: 'nearest' });
+}
+
+function renderRead(m) {
+  $('read').innerHTML = `
+    <button class="back" id="back">← Back <kbd>esc</kbd></button>
+    <h2>${m.subj}</h2>
+    <div class="meta"><div class="av" style="background:${color(m)}">${initials(m.from)}</div>
+      <div><b style="color:var(--ink)">${m.from}</b><br><span class="dot" style="display:inline-block;width:6px;height:6px;background:${ACCT[m.acct]};margin-right:5px"></span>to you · ${m.t}</div></div>
+    <div class="body"><p>Hi,</p><p>${m.prev}</p><p>Let me know what you think when you get a minute. No rush.</p><p>Talk soon</p></div>
+    <div class="actions"><button class="btn primary">Reply <kbd>R</kbd></button><button class="btn" id="archiveBtn">Archive <kbd>E</kbd></button></div>`;
+  $('back').onclick = () => { open = null; render(); };
+  $('archiveBtn').onclick = archive;
+}
+
+function archive() {
+  const m = open || visible()[sel]; if (!m) return;
+  lastArchived = { m, at: mail.indexOf(m) };
+  mail = mail.filter(x => x !== m); open = null;
+  showToast(`Archived “${m.subj}”`);
+  render(); // instant: keyboard actions never animate
+}
+function undo() {
+  if (!lastArchived) return;
+  mail.splice(lastArchived.at, 0, lastArchived.m); lastArchived = null;
+  hideToast(); render();
+}
+function showToast(t) { $('toastText').textContent = t; $('toast').classList.remove('hide'); clearTimeout(toastTimer); toastTimer = setTimeout(hideToast, 4000); }
+function hideToast() { $('toast').classList.add('hide'); }
+
+// Rare moment: ordered-dither blue sky (Bayer 4x4)
+function drawSky() {
+  const c = $('sky'), cell = 4, w = Math.ceil(c.clientWidth / cell), h = Math.ceil(c.clientHeight / cell);
+  c.width = w; c.height = h;
+  const ctx = c.getContext('2d'), img = ctx.createImageData(w, h);
+  const B = [0,8,2,10,12,4,14,6,3,11,1,9,15,7,13,5];
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const wave = Math.sin(x / w * Math.PI * 1.3 + 0.6) * 0.16 + Math.sin(x / 9) * 0.015;
+    let v = 1 - (y / h - 0.35 - wave) / 0.4;           // 1 = blue, 0 = white
+    v = Math.max(0, Math.min(1, v));
+    const on = v * 16 > B[(y % 4) * 4 + (x % 4)];
+    const k = (y * w + x) * 4;
+    img.data[k] = on ? 36 : 255; img.data[k+1] = on ? 87 : 255; img.data[k+2] = on ? 245 : 255; img.data[k+3] = 255;
+  }
+  ctx.putImageData(img, 0, 0);
+}
+
+// Events
+$('list').addEventListener('click', e => { const r = e.target.closest('.row'); if (!r) return; sel = +r.dataset.i; open = visible()[sel]; open.unread = false; render(); });
+document.querySelectorAll('.chip').forEach(c => c.onclick = () => { tab = c.dataset.tab; sel = 0; open = null; render(); });
+$('undo').onclick = undo;
+$('again').onclick = () => { mail = structuredClone(original); tab = 'needs'; sel = 0; hideToast(); render(); };
+$('q').addEventListener('input', e => { q = e.target.value.trim().toLowerCase(); sel = 0; open = null; render(); });
+$('q').addEventListener('keydown', e => { if (e.key === 'Escape' || e.key === 'Enter') { e.target.blur(); } });
+
+document.addEventListener('keydown', e => {
+  if (document.activeElement === $('q')) return;
+  const list = visible();
+  switch (e.key) {
+    case 'j': case 'ArrowDown': if (!open) { sel = Math.min(sel + 1, list.length - 1); render(); } e.preventDefault(); break;
+    case 'k': case 'ArrowUp': if (!open) { sel = Math.max(sel - 1, 0); render(); } e.preventDefault(); break;
+    case 'Enter': if (!open && list[sel]) { open = list[sel]; open.unread = false; render(); } break;
+    case 'Escape': open = null; render(); break;
+    case 'e': archive(); break;
+    case 'z': undo(); break;
+    case 'Tab': e.preventDefault(); tab = tab === 'needs' ? 'other' : 'needs'; sel = 0; open = null; render(); break;
+    case '/': e.preventDefault(); $('q').focus(); break;
+  }
+});
+addEventListener('resize', () => $('zero').classList.contains('show') && drawSky());
+render();
+</script>
+</body>
+</html>

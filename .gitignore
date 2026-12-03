@@ -1,0 +1,12 @@
+# Build output
+src-tauri/target/
+*.app
+
+# The website lives in its own repository
+website/
+
+# Local tools and OS files
+.DS_Store
+.gstack/
+.claude/
+*.log

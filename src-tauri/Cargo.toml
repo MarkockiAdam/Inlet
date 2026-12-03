@@ -1,0 +1,34 @@
+[package]
+name = "inlet"
+version = "0.1.0"
+edition = "2021"
+description = "A calm, private email app for Mac. Talks straight to your mail provider, no server in between."
+license = "MIT"
+repository = "https://github.com/MarkockiAdam/Inlet"
+readme = "../README.md"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["macos-private-api"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+imap = "2.4"
+native-tls = "0.2"
+mail-parser = "0.11"
+rusqlite = { version = "0.43", features = ["bundled"] }
+# ponytail: Mac keychain only; add "windows-native" / "sync-secret-service" when porting.
+keyring = { version = "3", features = ["apple-native"] }
+ammonia = "4"
+lettre = "0.11"
+# Outlook sign-in (OAuth): one HTTPS call to Microsoft, PKCE code challenge, random state.
+ureq = { version = "2", default-features = false, features = ["native-tls"] }
+url = "2"
+sha2 = "0.11"
+getrandom = "0.3"
+base64 = "0.21"
+tauri-plugin-notification = "2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+window-vibrancy = "0.8"
