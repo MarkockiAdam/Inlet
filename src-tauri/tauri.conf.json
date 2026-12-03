@@ -25,5 +25,5 @@
       "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https: http: cid:; font-src 'self' data:; connect-src ipc: http://ipc.localhost; frame-src 'self' about: data:"
     }
   },
-  "bundle": { "active": true, "targets": ["app"], "icon": ["icons/icon.png"] }
+  "bundle": { "active": true, "targets": ["app"], "icon": ["icons/icon.png"], "macOS": { "signingIdentity": "-" } }
 }
